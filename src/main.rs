@@ -8,6 +8,7 @@ mod executor;
 mod parser;
 mod tokenize;
 mod value;
+mod cursor;
 
 use crate::MetaCommandResult::{MetaCommandSuccess, MetaCommandUnrecognizedCommand};
 use crate::database::Database;

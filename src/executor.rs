@@ -6,6 +6,7 @@ use crate::parser::{
     SelectStatement, Statement, UnaryOp,
 };
 use crate::value::{Value, compare_values};
+use crate::cursor::{Cursor, TableCursor};
 
 // Public api for executing statements against the database
 
@@ -100,15 +101,19 @@ fn execute_select(stmt: &SelectStatement, db: &Database) -> Result<ExecuteResult
     let table = db.get_table(&stmt.table)?;
     let schema = &table.schema;
 
-    let mut matched: Vec<&Vec<Value>> = Vec::new();
-    for row in &table.rows {
+    let mut cursor = TableCursor::new(&table.rows);
+    let mut matched: Vec<&[Value]> = Vec::new();
+    while !cursor.is_end() {
+        let row = cursor.current()?;
         let keep = match &stmt.where_clause {
             Some(expr) => eval_expr(expr, row, schema)?.truthy(),
-            None => true,
+            None => true
         };
         if keep {
             matched.push(row);
         }
+
+        cursor.advance()?;
     }
 
     let mut cells: Vec<OutCell> = Vec::new();
