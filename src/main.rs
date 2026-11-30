@@ -1,175 +1,114 @@
-use std::{io::{self, Write}, process};
+use std::{
+    io::{self, Write},
+    process, result,
+};
 
-mod tokenize;
+mod database;
+mod executor;
 mod parser;
+mod tokenize;
+mod value;
 
-use crate::{MetaCommandResult::{MetaCommandSuccess, MetaCommandUnrecognizedCommand}, PrepareResult::{PrepareSuccess, PrepareSyntaxError, PrepareUnrecognizedState}};
+use crate::MetaCommandResult::{MetaCommandSuccess, MetaCommandUnrecognizedCommand};
+use crate::database::Database;
 
-
-
-enum MetaCommandResult  {
+enum MetaCommandResult {
     MetaCommandSuccess,
     MetaCommandUnrecognizedCommand,
 }
 
-enum PrepareResult {
-    PrepareSuccess,
-    PrepareUnrecognizedState,
-    PrepareSyntaxError,
-    
-}
-
-enum StatementType {
-    StatementInsert,
-    StatementSelect,
-    None,
-}
-
-
-
-struct Statement {
-    statement_t: StatementType,
-}
 struct InputBuffer {
     buffer: String,
 }
 
-
-
-impl Statement {
-    fn prepare_statement(&mut self,input_buffer: &InputBuffer) -> PrepareResult{
-        
-        //tokenize Statement
-        let mut lexer = tokenize::Lexer::new(&input_buffer.buffer);
-        let tokens = lexer.tokenize().expect("Lexer failed");
-
-        //check if syntax is correct and can be parsed
-        let mut parser = parser::Parser::new(tokens);
-        match parser.parse_statements() {
-            Ok(ast) => {
-                println!("{:#?}", ast);
-                return PrepareSuccess
-            },
-            Err(err) => { 
-                eprintln!("Syntax Error: {}", err);
-                return PrepareSyntaxError
-            },
-            _ => return PrepareUnrecognizedState
-            
-        }
-
-    }
-
-    fn execute_statement(&mut self){
-        match self.statement_t {
-            StatementType::StatementInsert => {
-                println!("This is where we would do an insert.")
-            }
-            StatementType::StatementSelect => {
-                println!("This is where we would do an select")
-            }
-            StatementType::None => { eprintln!("No Statement found") }
-        }
-    }
-
-    
-}
-
 impl InputBuffer {
-
-    fn new() -> Self{
-       Self {
-        buffer: String::new()
-       }
+    fn new() -> Self {
+        Self {
+            buffer: String::new(),
+        }
     }
 
     fn read_input(&mut self) {
-
         self.buffer.clear();
 
         let bytes_read = io::stdin()
-        .read_line(&mut self.buffer)
-        .unwrap_or_else(|err| {
-            println!("Error reading input: {}", err);
-            process::exit(1);
-        });
+            .read_line(&mut self.buffer)
+            .unwrap_or_else(|err| {
+                println!("Error reading input: {}", err);
+                process::exit(1);
+            });
 
         if bytes_read == 0 {
             eprintln!("Error reading input");
-            process::exit(1);
+            process::exit(0);
         }
 
         let trimmed_len = self.buffer.trim_end_matches(&['\r', '\n'][..]).len();
         self.buffer.truncate(trimmed_len);
-     }
+    }
 
-    fn close_input_buffer(&mut self){
+    fn close_input_buffer(&mut self) {
         self.buffer.clear();
-     }
+    }
 
-    fn do_meta_command(&mut self) -> MetaCommandResult{
+    fn do_meta_command(&mut self) -> MetaCommandResult {
         if self.buffer == ".exit" {
             self.close_input_buffer();
-            process::exit(1);
-        }
-        else if self.buffer == ".test" {
+            process::exit(0);
+        } else if self.buffer == ".test" {
             println!("This is a test.");
             return MetaCommandSuccess;
-        }
-        else{
-            return MetaCommandUnrecognizedCommand
+        } else {
+            return MetaCommandUnrecognizedCommand;
         }
     }
-    
 }
 
-
-fn print_prompt(){ 
+fn print_prompt() {
     print!("db > ");
-    io::stdout().flush();
+    io::stdout().flush().unwrap();
+}
+
+fn prepare(input: &str) -> Result<Vec<parser::Statement<'_>>, String> {
+    let tokens = tokenize::Lexer::new(input).tokenize()?;
+    parser::Parser::new(tokens).parse_statements()
 }
 
 fn main() {
     let mut input_buffer = InputBuffer::new();
-    loop{
+    let mut db = Database::new();
+
+    loop {
         print_prompt();
         input_buffer.read_input();
 
-        let buffer_cp = input_buffer.buffer.clone();
-        let first_char = buffer_cp.chars().next().unwrap();
+        if input_buffer.buffer.is_empty() {
+            continue;
+        }
 
-        if first_char == '.' {
+        if input_buffer.buffer.starts_with('.') {
             match input_buffer.do_meta_command() {
                 MetaCommandSuccess => continue,
                 MetaCommandUnrecognizedCommand => {
-                    println!("Unrecognized Command {}", input_buffer.buffer);
+                    println!("Unrecognized command '{}'.", input_buffer.buffer);
                     continue;
-                },
+                }
             }
         }
 
-        let mut statement = Statement {
-            statement_t : StatementType::None,
+        let statements = match prepare(&input_buffer.buffer) {
+            Ok(statements) => statements,
+            Err(err) => {
+                eprintln!("Error: {}", err);
+                continue;
+            }
         };
 
-        match statement.prepare_statement(&input_buffer) {
-            PrepareResult::PrepareSuccess => {
-                
-                
-            },
-            PrepareResult::PrepareUnrecognizedState => {
-                eprintln!("Unrecognized keyword at start of {}", input_buffer.buffer);
-                continue;
-            },
-            PrepareResult::PrepareSyntaxError => {
-
+        for stmt in &statements {
+            match executor::execute_statement(&mut db, stmt) {
+                Ok(result) => executor::print_result(&result),
+                Err(err) => eprintln!("Error executing statement: {}", err),
             }
-            
         }
-
-        statement.execute_statement();
-        println!("Executed.")
-
-        
     }
 }

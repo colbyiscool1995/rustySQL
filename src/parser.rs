@@ -1,11 +1,14 @@
-use crate::tokenize::{Token, TokenKind::{self}};
+use crate::tokenize::{
+    Token,
+    TokenKind::{self},
+};
 
 #[derive(Debug, PartialEq, Clone)]
-pub enum Statement<'a>{
+pub enum Statement<'a> {
     Select(SelectStatement<'a>),
     Insert(InsertStatement<'a>),
-    Delete(DeleteStatement<'a>,),
-    CreateTable(CreateTableStatement<'a>)
+    Delete(DeleteStatement<'a>),
+    CreateTable(CreateTableStatement<'a>),
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -36,10 +39,23 @@ pub struct DeleteStatement<'a> {
 }
 
 #[derive(Debug, PartialEq, Clone)]
-pub struct CreateTableStatement<'a>{
-    pub table : &'a str,
+pub struct CreateTableStatement<'a> {
+    pub table: &'a str,
+    pub columns: Vec<ColumnDef<'a>>,
+}
 
+#[derive(Debug, PartialEq, Clone)]
+pub struct ColumnDef<'a> {
+    pub name: &'a str,
+    pub data_type: DataType,
+}
 
+#[derive(Debug, PartialEq, Clone)]
+pub enum DataType {
+    Integer,
+    Float,
+    String,
+    Boolean,
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -52,7 +68,7 @@ pub enum Expr<'a> {
     Null,
     Unary {
         op: UnaryOp,
-        expr: Box<Expr<'a>>
+        expr: Box<Expr<'a>>,
     },
     Binary {
         left: Box<Expr<'a>>,
@@ -89,7 +105,7 @@ pub struct Parser<'a> {
 }
 
 impl<'a> Parser<'a> {
-    pub fn new(tokens: Vec<Token<'a>>) -> Self{
+    pub fn new(tokens: Vec<Token<'a>>) -> Self {
         Self { tokens, pos: 0 }
     }
 
@@ -98,14 +114,14 @@ impl<'a> Parser<'a> {
 
         while !self.is_at_end() {
             statements.push(self.parse_statement()?);
-            if self.match_kind(&TokenKind::Semicolon){
+            if self.match_kind(&TokenKind::Semicolon) {
                 continue;
             }
         }
 
         Ok(statements)
     }
- 
+
     fn parse_statement(&mut self) -> Result<Statement<'a>, String> {
         let token = self.peek().ok_or("Unexpected end of input")?;
 
@@ -113,6 +129,7 @@ impl<'a> Parser<'a> {
             TokenKind::Select => Ok(Statement::Select(self.parse_select()?)),
             TokenKind::Insert => Ok(Statement::Insert(self.parse_insert()?)),
             TokenKind::Delete => Ok(Statement::Delete(self.parse_delete()?)),
+            TokenKind::Create => Ok(Statement::CreateTable(self.parse_create_table()?)),
             _ => Err(format!(
                 "Expected SQL statement at {}:{}, found {:?}",
                 token.line, token.column, token.kind
@@ -126,7 +143,7 @@ impl<'a> Parser<'a> {
         self.expect(&TokenKind::Select)?;
 
         // Parse column list: Select * or Select col1, col2
-    
+
         let mut columns = Vec::new();
         if self.match_kind(&TokenKind::Star) {
             columns.push(SelectItem::Wildcard);
@@ -135,9 +152,9 @@ impl<'a> Parser<'a> {
                 let expr = self.parse_expr(0)?;
                 match expr {
                     Expr::Identifer(name) => columns.push(SelectItem::Column(name)),
-                    other => columns.push(SelectItem::Expr(other))
+                    other => columns.push(SelectItem::Expr(other)),
                 }
-                if !self.match_kind(&TokenKind::Comma){
+                if !self.match_kind(&TokenKind::Comma) {
                     break;
                 }
             }
@@ -147,7 +164,6 @@ impl<'a> Parser<'a> {
         self.expect(&TokenKind::From)?;
         let table = self.expect_identifer()?;
 
-
         // parse WHERE <expr>
         let where_clause = if self.match_kind(&TokenKind::Where) {
             Some(self.parse_expr(0)?)
@@ -155,11 +171,32 @@ impl<'a> Parser<'a> {
             None
         };
 
-        Ok(SelectStatement { 
-            columns, 
-            table, 
-            where_clause 
+        Ok(SelectStatement {
+            columns,
+            table,
+            where_clause,
         })
+    }
+
+    fn parse_create_table(&mut self) -> Result<CreateTableStatement<'a>, String> {
+        self.expect(&TokenKind::Create)?;
+        self.expect(&TokenKind::Table)?;
+        let table = self.expect_identifer()?;
+        self.expect(&TokenKind::LParen)?;
+
+        let mut columns = Vec::new();
+        loop {
+            let name = self.expect_identifer()?;
+            let data_type = self.parse_data_type()?;
+            columns.push(ColumnDef { name, data_type });
+
+            if !self.match_kind(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect(&TokenKind::RParen)?;
+
+        Ok(CreateTableStatement { table, columns })
     }
 
     fn parse_insert(&mut self) -> Result<InsertStatement<'a>, String> {
@@ -173,7 +210,7 @@ impl<'a> Parser<'a> {
         if self.match_kind(&TokenKind::LParen) {
             loop {
                 columns.push(self.expect_identifer()?);
-                if !self.match_kind(&TokenKind::Comma){
+                if !self.match_kind(&TokenKind::Comma) {
                     break;
                 }
             }
@@ -186,16 +223,16 @@ impl<'a> Parser<'a> {
         let mut values = Vec::new();
         loop {
             values.push(self.parse_expr(0)?);
-            if !self.match_kind(&TokenKind::Comma){
+            if !self.match_kind(&TokenKind::Comma) {
                 break;
             }
         }
         self.expect(&TokenKind::RParen)?;
 
-        Ok(InsertStatement { 
-            table, 
-            columns, 
-            values 
+        Ok(InsertStatement {
+            table,
+            columns,
+            values,
         })
     }
 
@@ -206,23 +243,37 @@ impl<'a> Parser<'a> {
 
         let where_clause = if self.match_kind(&TokenKind::Where) {
             Some(self.parse_expr(0)?)
-        } else { 
+        } else {
             None
         };
 
-        Ok(DeleteStatement { 
-            table, 
-            where_clause 
+        Ok(DeleteStatement {
+            table,
+            where_clause,
         })
     }
 
-    // Pratt Expression Parser 
+    fn parse_data_type(&mut self) -> Result<DataType, String> {
+        let name = self.expect_identifer()?;
+        match name.to_lowercase().as_str() {
+            "integer" | "int" => Ok(DataType::Integer),
+            "float" | "real" | "double" => Ok(DataType::Float),
+            "string" | "text" | "varchar" => Ok(DataType::String),
+            "boolean" | "bool" => Ok(DataType::Boolean),
+            other => Err(format!(
+                "Unsupported data type \"{}\" in CREATE TABLE",
+                other
+            )),
+        }
+    }
+
+    // Pratt Expression Parser
 
     fn parse_expr(&mut self, min_precedence: u8) -> Result<Expr<'a>, String> {
         let mut left = self.parse_prefix()?;
-        
+
         while let Some(token) = self.peek() {
-            let Some((op,precedence)) = self.infix_binding_power(&token.kind) else {
+            let Some((op, precedence)) = self.infix_binding_power(&token.kind) else {
                 break;
             };
 
@@ -233,10 +284,10 @@ impl<'a> Parser<'a> {
             self.advance();
 
             let right = self.parse_expr(precedence + 1)?;
-            left = Expr::Binary { 
-                left: Box::new(left), 
-                op, 
-                right: Box::new(right), 
+            left = Expr::Binary {
+                left: Box::new(left),
+                op,
+                right: Box::new(right),
             };
         }
 
@@ -244,29 +295,31 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_prefix(&mut self) -> Result<Expr<'a>, String> {
-        let token = self.advance().ok_or("Expected expression, found end of input")?;
+        let token = self
+            .advance()
+            .ok_or("Expected expression, found end of input")?;
 
         match token.kind {
-            TokenKind::Identifer(name)      => Ok(Expr::Identifer(name)),
-            TokenKind::Integer(n)           => Ok(Expr::Integer(n)),
-            TokenKind::Float(f)             => Ok(Expr::Float(f)),
-            TokenKind::StringLiteral(s)     => Ok(Expr::StringLiteral(s)),
-            TokenKind::True                 => Ok(Expr::Boolean(true)),
-            TokenKind::False                => Ok(Expr::Boolean(false)),
-            TokenKind::Null                 => Ok(Expr::Null),
+            TokenKind::Identifer(name) => Ok(Expr::Identifer(name)),
+            TokenKind::Integer(n) => Ok(Expr::Integer(n)),
+            TokenKind::Float(f) => Ok(Expr::Float(f)),
+            TokenKind::StringLiteral(s) => Ok(Expr::StringLiteral(s)),
+            TokenKind::True => Ok(Expr::Boolean(true)),
+            TokenKind::False => Ok(Expr::Boolean(false)),
+            TokenKind::Null => Ok(Expr::Null),
 
             // Unary operators: Not x, -5
             TokenKind::Not => {
                 let expr = self.parse_expr(6)?;
                 Ok(Expr::Unary {
-                    op:UnaryOp::Not,
+                    op: UnaryOp::Not,
                     expr: Box::new(expr),
                 })
             }
 
             TokenKind::Minus => {
                 let expr = self.parse_expr(6)?;
-                Ok(Expr::Unary { 
+                Ok(Expr::Unary {
                     op: UnaryOp::Minus,
                     expr: Box::new(expr),
                 })
@@ -287,18 +340,18 @@ impl<'a> Parser<'a> {
 
     fn infix_binding_power(&self, kind: &TokenKind<'a>) -> Option<(BinaryOp, u8)> {
         match kind {
-            TokenKind::Or           => Some((BinaryOp::Or, 1)),
-            TokenKind::And          => Some((BinaryOp::And, 2)),
-            TokenKind::Equal        => Some((BinaryOp::Equal, 3)),
-            TokenKind::NotEqual     => Some((BinaryOp::NotEqual, 3)),
-            TokenKind::LessThan     => Some((BinaryOp::LessThan, 3)),
-            TokenKind::LessEqual    => Some((BinaryOp::LessEqual, 3)),
-            TokenKind::GreaterThan  => Some((BinaryOp::GreaterThan, 3)),
+            TokenKind::Or => Some((BinaryOp::Or, 1)),
+            TokenKind::And => Some((BinaryOp::And, 2)),
+            TokenKind::Equal => Some((BinaryOp::Equal, 3)),
+            TokenKind::NotEqual => Some((BinaryOp::NotEqual, 3)),
+            TokenKind::LessThan => Some((BinaryOp::LessThan, 3)),
+            TokenKind::LessEqual => Some((BinaryOp::LessEqual, 3)),
+            TokenKind::GreaterThan => Some((BinaryOp::GreaterThan, 3)),
             TokenKind::GreaterEqual => Some((BinaryOp::GreaterEqual, 3)),
-            TokenKind::Plus         => Some((BinaryOp::Plus, 4)),
-            TokenKind::Minus        => Some((BinaryOp::Minus, 4)),
-            TokenKind::Star         => Some((BinaryOp::Multiply, 4)),
-            TokenKind::Slash        => Some((BinaryOp::Divide, 5)),
+            TokenKind::Plus => Some((BinaryOp::Plus, 4)),
+            TokenKind::Minus => Some((BinaryOp::Minus, 4)),
+            TokenKind::Star => Some((BinaryOp::Multiply, 4)),
+            TokenKind::Slash => Some((BinaryOp::Divide, 5)),
             _ => None,
         }
     }
@@ -310,7 +363,7 @@ impl<'a> Parser<'a> {
     }
 
     fn advance(&mut self) -> Option<Token<'a>> {
-        if self.pos < self.tokens.len(){
+        if self.pos < self.tokens.len() {
             let tok = self.tokens[self.pos].clone();
             self.pos += 1;
             Some(tok)
@@ -323,7 +376,7 @@ impl<'a> Parser<'a> {
         self.pos >= self.tokens.len()
     }
 
-    fn match_kind(&mut self, expected: &TokenKind<'a>) -> bool{
+    fn match_kind(&mut self, expected: &TokenKind<'a>) -> bool {
         if let Some(tok) = self.peek() {
             if &tok.kind == expected {
                 self.advance();
@@ -340,7 +393,7 @@ impl<'a> Parser<'a> {
                 "Expected {:?}, found {:?} at {} {}",
                 expected, tok.kind, tok.line, tok.column
             )),
-            None => Err(format!("Expected {:?}, found end of imput", expected))
+            None => Err(format!("Expected {:?}, found end of imput", expected)),
         }
     }
 
@@ -355,8 +408,7 @@ impl<'a> Parser<'a> {
                     "Expected identifier, found {:?} at {}:{}",
                     tok.kind, tok.line, tok.column
                 )),
-                
-            }
+            },
             None => Err("Expected Identifer, found end of input".to_string()),
         }
     }
